@@ -5,7 +5,7 @@ import { track } from '../analytics';
 import { sendError, waProblem } from '../contactText';
 
 // One-row quote form under the home page hero: only name and WhatsApp are needed.
-const EMPTY = { name: '', whatsapp: '', email: '', address: '' };
+const EMPTY = { name: '', whatsapp: '', email: '', address: '', website: '' };
 
 export default function QuickQuote({ S }: { S: Settings }) {
   const [form, setForm] = useState(EMPTY);
@@ -32,6 +32,7 @@ export default function QuickQuote({ S }: { S: Settings }) {
       <div className="wrap">
         <form className="quickq-form" onSubmit={submit}>
           <h2 id="quickq-title">Get a quote</h2>
+          <label className="hp" aria-hidden="true">Website<input tabIndex={-1} autoComplete="off" value={form.website} onChange={set('website')} /></label>
           <input required aria-label="Name" placeholder="Name" autoComplete="name" value={form.name} onChange={set('name')} />
           <input required aria-label="WhatsApp number" placeholder="WhatsApp no." type="tel" autoComplete="tel" inputMode="tel" value={form.whatsapp} onChange={set('whatsapp')} />
           <input aria-label="Email (optional)" placeholder="Email (optional)" type="email" autoComplete="email" value={form.email} onChange={set('email')} />

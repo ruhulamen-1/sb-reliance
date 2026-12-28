@@ -582,13 +582,35 @@ app.use('/uploads', express.static(uploadsDir, { maxAge: '30d', immutable: true 
 // the upload route has its own, larger JSON limit
 app.use((req, res, next) => (req.path === '/api/admin/upload' ? next() : express.json({ limit: '1mb' })(req, res, next)));
 
+// Counts recent events per key (a connection, an email, a phone number) in memory, to slow down guessing and spam.
+// The counts reset when the server restarts, which is fine for this purpose.
+function recentHits(windowMs: number) {
+  const hits = new Map<string, number[]>();
+  const fresh = (key: string) => (hits.get(key) || []).filter((t) => Date.now() - t < windowMs);
+  setInterval(() => { for (const k of [...hits.keys()]) { const f = fresh(k); if (f.length) hits.set(k, f); else hits.delete(k); } }, windowMs).unref();
+  return {
+    count: (key: string) => fresh(key).length,
+    add: (key: string) => hits.set(key, [...fresh(key), Date.now()]),
+    clear: (key: string) => hits.delete(key),
+  };
+}
+
 // ---------- Auth ----------
+// Failed logins: 10 per account or 30 per connection in 15 minutes, then wait. Per account as well, because behind
+// the host's CDN many visitors may share one connection address.
+const loginFails = recentHits(15 * 60_000);
 app.post('/api/auth/login', wrap(async (req, res) => {
   const { email, password } = req.body as { email?: string; password?: string };
+  const who = `e:${String(email || '').trim().toLowerCase()}`, from = `ip:${req.ip || ''}`;
+  if (loginFails.count(who) >= 10 || loginFails.count(from) >= 30)
+    return res.status(429).json({ error: 'Too many wrong attempts. Please wait 15 minutes and try again.' });
   const [rows] = await pool.query<RowDataPacket[]>('SELECT * FROM users WHERE email = ?', [email || '']);
   const user = rows[0];
-  if (!user || !(await bcrypt.compare(password || '', user.password_hash)))
+  if (!user || !(await bcrypt.compare(password || '', user.password_hash))) {
+    loginFails.add(who); loginFails.add(from);
     return res.status(401).json({ error: 'Invalid email or password' });
+  }
+  loginFails.clear(who);
   if (!user.active) return res.status(403).json({ error: 'This account is switched off. Ask the owner to turn it on.' });
   res.json({ token: jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '12h' }) });
 }));
@@ -674,8 +696,15 @@ app.get('/api/public/posts/:slug', wrap(async (req, res) => {
   res.json({ post: rows[0], services, settings: await getPublicSettings() });
 }));
 
+// Quote spam: a hidden field only bots fill in, at most 3 requests an hour for one WhatsApp number
+// and 20 an hour from one connection (high, because visitors behind the host's CDN may share an address)
+const quoteHits = recentHits(3600_000);
 app.post('/api/quotes', wrap(async (req, res) => {
   const b = req.body as Record<string, unknown>;
+  if (String(b.website ?? '')) return res.status(201).json({ id: 0 }); // hidden field only bots fill in
+  const waKey = `wa:${String(b.whatsapp ?? '').replace(/\D/g, '')}`, ipKey = `ip:${req.ip || ''}`;
+  if (quoteHits.count(waKey) >= 3 || quoteHits.count(ipKey) >= 20)
+    return res.status(429).json({ error: 'We have already received your request. We will reply on WhatsApp soon, or message us there directly.' });
   // the one-row form under the home page hero sends only name, WhatsApp and optional email / address
   const quick = b.quick === true;
   const need = quick ? ['name', 'whatsapp'] : ['name', 'whatsapp', 'address', 'house_type', 'service_type'];
@@ -694,6 +723,7 @@ app.post('/api/quotes', wrap(async (req, res) => {
     'INSERT INTO quotes (name, whatsapp, email, address, house_type, service_type, addons, preferred_date, message) VALUES (?,?,?,?,?,?,?,?,?)',
     [b.name, b.whatsapp, email || null, b.address, b.house_type, b.service_type, JSON.stringify(b.addons || []), b.preferred_date || null, b.message || null],
   );
+  quoteHits.add(waKey); quoteHits.add(ipKey);
   res.status(201).json({ id: r.insertId });
   notifyQuote(b).catch((e) => console.error('Quote email failed:', (e as Error).message));
   getSettings().then((S) => notifyTelegram(b, baseUrl(req, S))).catch((e) => console.error('Quote Telegram alert failed:', (e as Error).message));

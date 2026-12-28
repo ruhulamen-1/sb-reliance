@@ -4,7 +4,7 @@ import type { Settings } from './Shell';
 import { track } from '../analytics';
 import { sendError, waProblem } from '../contactText';
 
-const EMPTY_FORM = { name: '', whatsapp: '', address: '', house_type: '', service_type: '', preferred_date: '', message: '' };
+const EMPTY_FORM = { name: '', whatsapp: '', address: '', house_type: '', service_type: '', preferred_date: '', message: '', website: '' };
 const lines = (v?: string) => (v || '').split('\n').map((x) => x.trim()).filter(Boolean);
 
 /** compact: a shorter form (no extra services or date), for the business-card QR page; source is sent along to mark where the lead came from */
@@ -36,6 +36,7 @@ export default function QuoteForm({ S, serviceNames, defaultService = '', compac
 
   return (
     <form onSubmit={submit} className="form">
+      <label className="hp" aria-hidden="true">Website<input tabIndex={-1} autoComplete="off" value={form.website} onChange={set('website')} /></label>
       <label>Full name<input required value={form.name} onChange={set('name')} placeholder="Your name" autoComplete="name" /></label>
       <label>WhatsApp number<input required value={form.whatsapp} onChange={set('whatsapp')} placeholder="e.g. 9123 4567" inputMode="tel" autoComplete="tel" /></label>
       <label className="full">Address<input required value={form.address} onChange={set('address')} placeholder="Block, street, unit or postal code" autoComplete="street-address" /></label>
